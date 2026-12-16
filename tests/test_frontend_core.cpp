@@ -1,20 +1,34 @@
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
+#include <optional>
+#include <stdlib.h>
 #include <string>
+#include <system_error>
+#include <unistd.h>
+#include <variant>
+#include <vector>
 
 #include "common/config/core_config_types.h"
 #include "common/dbus/dbus_interface.h"
 #include "common/frontend/palette_core.h"
+#include "common/frontend/palette_session.h"
 #include "common/frontend/preedit_format.h"
 #include "common/frontend/tap_hold.h"
+#include "common/scene/postprocess_scene.h"
 
 namespace {
 
 using std::chrono::milliseconds;
+using vinput::frontend::AppendCodepointUtf8;
 using vinput::frontend::ComposeLivePreedit;
 using vinput::frontend::EvaluateTapHoldTiming;
 using vinput::frontend::LimitPreviewText;
+using vinput::frontend::PaletteBackendOps;
+using vinput::frontend::PaletteContinueQuery;
+using vinput::frontend::PaletteKind;
+using vinput::frontend::PaletteSession;
 using vinput::frontend::PopLastUtf8Char;
 using vinput::frontend::ResolveLocalAsrProviderId;
 using vinput::frontend::StatusPreeditText;
@@ -78,12 +92,110 @@ void TestPreeditFormatting() {
   Expect(folded.size() < cjk.size(), "Folded text is shorter than original");
 }
 
+class ScopedTempXdgEnv {
+public:
+  ScopedTempXdgEnv() {
+    dir_ = std::filesystem::temp_directory_path() /
+           ("vinput-test-frontend-" + std::to_string(static_cast<long>(getpid())));
+    std::error_code ec;
+    std::filesystem::remove_all(dir_, ec);
+    std::filesystem::create_directories(dir_ / "config", ec);
+    std::filesystem::create_directories(dir_ / "cache", ec);
+    SaveAndSet("XDG_CONFIG_HOME", (dir_ / "config").string(), &old_config_);
+    SaveAndSet("XDG_CACHE_HOME", (dir_ / "cache").string(), &old_cache_);
+  }
+
+  ~ScopedTempXdgEnv() {
+    Restore("XDG_CONFIG_HOME", old_config_);
+    Restore("XDG_CACHE_HOME", old_cache_);
+    std::error_code ec;
+    std::filesystem::remove_all(dir_, ec);
+  }
+
+  ScopedTempXdgEnv(const ScopedTempXdgEnv&) = delete;
+  ScopedTempXdgEnv& operator=(const ScopedTempXdgEnv&) = delete;
+  ScopedTempXdgEnv(ScopedTempXdgEnv&&) = delete;
+  ScopedTempXdgEnv& operator=(ScopedTempXdgEnv&&) = delete;
+
+private:
+  static void SaveAndSet(const char* name, const std::string& value,
+                         std::optional<std::string>* backup) {
+    if (const char* prev = std::getenv(name); prev != nullptr) {
+      *backup = std::string(prev);
+    }
+    setenv(name, value.c_str(), 1);
+  }
+
+  static void Restore(const char* name, const std::optional<std::string>& backup) {
+    if (backup.has_value()) {
+      setenv(name, backup->c_str(), 1);
+    } else {
+      unsetenv(name);
+    }
+  }
+
+  std::filesystem::path dir_;
+  std::optional<std::string> old_config_;
+  std::optional<std::string> old_cache_;
+};
+
+void TestPaletteSession() {
+  const ScopedTempXdgEnv xdg_guard;
+  PaletteSession session;
+  session.Reload(nullptr);
+  Expect(session.VisibleCount() == 4, "Default empty query lists 4 top-level palette commands");
+
+  CoreConfig cfg;
+  vinput::scene::Definition s1;
+  s1.id = "raw";
+  s1.label = "Raw";
+  vinput::scene::Definition s2;
+  s2.id = "translate";
+  s2.label = "Translate";
+  cfg.scenes.definitions = {s1, s2};
+  cfg.scenes.activeScene = "translate";
+
+  ClientSpec trig;
+  trig.id = "trigger.demo";
+  cfg.triggers.push_back(trig);
+  const std::vector<vinput::dbus::ClientStatus> statuses = {
+      {.id = "trigger.demo", .running = true, .pid = 4242},
+  };
+
+  session.ReloadFromConfig(cfg, &statuses);
+  Expect(session.VisibleCount() == 4, "ReloadFromConfig starts with 4 commands");
+  const auto outcome = session.ExecuteVisible(0, PaletteBackendOps{});
+  Expect(std::holds_alternative<PaletteContinueQuery>(outcome),
+         "Executing command entry returns PaletteContinueQuery");
+
+  session.SetQuery("/scene ");
+  Expect(session.VisibleCount() == 2, "/scene query lists configured scenes");
+  Expect(session.ActiveVisibleIndex() == 1, "Active scene index is highlighted");
+  Expect(session.FindVisibleIndex(PaletteKind::Scene, "translate") == 1,
+         "FindVisibleIndex locates scene by identity");
+  Expect(!session.MenuTitle().empty(), "MenuTitle returns non-empty title");
+
+  session.SetQuery("/proc ");
+  Expect(session.VisibleCount() == 1, "/proc query lists configured client");
+  const auto* proc_item = session.VisibleItem(0);
+  Expect(proc_item != nullptr && proc_item->active, "Cached running status marks process active");
+
+  std::string utf8;
+  AppendCodepointUtf8(U'A', &utf8);
+  AppendCodepointUtf8(0x4E2DU, &utf8);
+  Expect(utf8 == "A\xE4\xB8\xAD", "AppendCodepointUtf8 encodes ASCII and CJK");
+
+  session.Clear();
+  Expect(session.VisibleCount() == 0 && session.Query().empty(), "Clear resets query and items");
+}
+
 } // namespace
 
 int main() {
   TestTapHold();
   TestPaletteUtils();
   TestPreeditFormatting();
+  TestPaletteSession();
   std::cout << "test_frontend_core passed\n";
   return 0;
 }
