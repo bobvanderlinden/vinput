@@ -28,6 +28,7 @@
 
 #include "common/asr/recognition_result.h"
 #include "common/dbus/dbus_interface.h"
+#include "common/frontend/tap_hold.h"
 #include "common/scene/postprocess_scene.h"
 
 #include "config/vinput_config.h"
@@ -63,23 +64,25 @@ public:
   [[nodiscard]] static int matchKeyListIndex(const fcitx::Key& event_key,
                                              const fcitx::KeyList& list, bool is_release);
 
-  static constexpr auto kTapMaxHoldDuration = std::chrono::milliseconds(200);
+  static constexpr auto kTapMaxHoldDuration = vinput::frontend::kTapMaxHoldDuration;
 
-  enum class TapHoldAction : std::uint8_t {
-    HoldStop,
-    TapToggle,
-    BothTapLock,
-  };
+  using TapHoldAction = vinput::frontend::TapHoldAction;
 
   [[nodiscard]] static constexpr TapHoldAction
   EvaluateTapHoldTiming(TriggerMode mode, std::chrono::steady_clock::duration duration) noexcept {
-    if (mode == TriggerMode::Hold) {
-      return TapHoldAction::HoldStop;
+    vinput::frontend::TriggerMode mapped = vinput::frontend::TriggerMode::Both;
+    switch (mode) {
+    case TriggerMode::Tap:
+      mapped = vinput::frontend::TriggerMode::Tap;
+      break;
+    case TriggerMode::Hold:
+      mapped = vinput::frontend::TriggerMode::Hold;
+      break;
+    case TriggerMode::Both:
+      mapped = vinput::frontend::TriggerMode::Both;
+      break;
     }
-    if (mode == TriggerMode::Tap) {
-      return TapHoldAction::TapToggle;
-    }
-    return (duration < kTapMaxHoldDuration) ? TapHoldAction::BothTapLock : TapHoldAction::HoldStop;
+    return vinput::frontend::EvaluateTapHoldTiming(mapped, duration);
   }
 
   void handleRecognitionPartial(const std::string& transcript_text);
