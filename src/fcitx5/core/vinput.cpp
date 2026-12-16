@@ -310,7 +310,6 @@ void VinputEngine::connectDBus() {
 VinputEngine::VinputEngine(fcitx::Instance* instance) : instance_(instance) {
   vinput::i18n::Init();
   ensureDaemonServiceInstalled();
-  initializePaletteRegistry();
   VinputEngine::reloadConfig();
   event_dispatcher_.attach(&instance_->eventLoop());
 
@@ -370,6 +369,9 @@ void VinputEngine::applySettings() {
   max_streaming_display_width_ = config_.maxStreamingDisplayWidth.value();
   reloadSceneConfig();
   reloadPaletteItems();
+  if (palette_menu_visible_ && palette_menu_ic_ != nullptr) {
+    rebuildPaletteMenu(palette_menu_ic_);
+  }
 }
 
 void VinputEngine::reloadSceneConfig() {
