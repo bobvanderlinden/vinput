@@ -511,6 +511,47 @@ void TestPaletteItemNotificationTitleAndProcMenu(TestInputContext& ic, VinputEng
   engine.handleKeyEvent(esc_r2);
 }
 
+void TestInlineDictation(fcitx::Instance& instance, VinputEngine& engine) {
+  TestInputContext field(instance);
+  engine.onInputContextFocusIn(&field);
+  fcitx::RawConfig settings;
+  settings.setValueByPath("InlinePreview", "True");
+  engine.setConfig(settings);
+  field.setEnablePreedit(true);
+  field.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+  engine.enterRecordingStateForTest(&field);
+  auto& panel = field.inputPanel();
+  expect(panel.clientPreedit().empty(), "Recording status must not appear in the field");
+  engine.handleRecognitionPartial("Goedemorgen");
+  engine.handleRecognitionPartial("Goedemorgen café");
+  expect(panel.clientPreedit().toString() == "Goedemorgen café", "Partial replaces inline text");
+  expect(panel.clientPreedit().toStringForCommit().empty(), "Focus loss must not commit a partial");
+  expect(panel.preedit().empty(), "Inline text must not also appear in the panel");
+  engine.finishFrontendSessionForTest(&field);
+  expect(panel.clientPreedit().empty(), "Ending dictation must clear the preview");
+  expect(field.last_committed.empty(), "Previews must not insert text");
+  engine.onInputContextFocusOut(&field);
+}
+
+void TestInlineFallback(fcitx::Instance& instance, VinputEngine& engine) {
+  TestInputContext field(instance);
+  engine.onInputContextFocusIn(&field);
+  fcitx::RawConfig settings;
+  settings.setValueByPath("InlinePreview", "True");
+  engine.setConfig(settings);
+  field.setEnablePreedit(false);
+  engine.handleRecognitionPartial("hello");
+  expect(field.inputPanel().preedit().toString() == "hello", "Use panel without client preedit");
+  field.setEnablePreedit(true);
+  field.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+  field.inputPanel().setClientPreedit(fcitx::Text("other composition"));
+  engine.handleRecognitionPartial("new text");
+  engine.handleRecognitionPartial("");
+  expect(field.inputPanel().clientPreedit().toString() == "other composition",
+         "Do not replace or clear another input method's composition");
+  engine.onInputContextFocusOut(&field);
+}
+
 void TestInjectedPartialAndFocusTracking(fcitx::Instance& instance, TestInputContext& ic,
                                          VinputEngine& engine) {
   std::cout << "--- 10. Testing Injected Partial Preedit and Focus Tracking (#737) ---\n";
@@ -733,6 +774,8 @@ void runAllTests() {
   TestPaletteItemNotificationTitleAndProcMenu(ic, engine);
   TestInjectedPartialAndFocusTracking(instance, ic, engine);
   TestContextJournalAppField(instance);
+  TestInlineDictation(instance, engine);
+  TestInlineFallback(instance, engine);
 
   std::cout << "\n✅ ALL TRIGGER TESTS PASSED CLEANLY!\n";
 }

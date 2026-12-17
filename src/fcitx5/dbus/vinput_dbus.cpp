@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <ctime>
+#include <fcitx-utils/capabilityflags.h>
 #include <fcitx-utils/dbus/matchrule.h>
 #include <fcitx-utils/dbus/message.h>
 #include <fcitx-utils/event.h>
@@ -401,10 +402,9 @@ void VinputEngine::enterRecordingState(fcitx::InputContext* ic, const fcitx::Key
   session_->command_mode = command_mode;
   session_->raw_prev = raw_prev;
   status_ic_ = ic;
-  updateVoicePresentation(
-      ic, ComposeLivePreedit(session_ ? session_->transcript_text : std::string{},
-                             command_mode ? CommandingPreeditText() : RecordingPreeditText(),
-                             max_streaming_display_width_));
+  updateLiveTranscript(ic, session_->transcript_text,
+                       command_mode ? CommandingPreeditText() : RecordingPreeditText(),
+                       command_mode);
   ensureStatusSync();
   if (stop_after_start) {
     scheduleStopRecording();
@@ -445,8 +445,7 @@ void VinputEngine::enterBusyState(fcitx::InputContext* ic, bool command_mode,
     updateVoicePresentation(ic, command_mode ? ApplyingCommandPreeditText() : preedit_text,
                             transcript);
   } else {
-    updateVoicePresentation(ic, ComposeLivePreedit(session_->transcript_text, preedit_text,
-                                                   max_streaming_display_width_));
+    updateLiveTranscript(ic, session_->transcript_text, preedit_text, command_mode);
   }
   ensureStatusSync();
 }
@@ -697,11 +696,9 @@ void VinputEngine::commitResultText(fcitx::InputContext* ic, const vinput::resul
 
 void VinputEngine::restoreRecordingPreedit() {
   if (session_.has_value()) {
-    updateVoicePresentation(session_->ic,
-                            ComposeLivePreedit(session_->transcript_text,
-                                               session_->command_mode ? CommandingPreeditText()
-                                                                      : RecordingPreeditText(),
-                                               max_streaming_display_width_));
+    updateLiveTranscript(session_->ic, session_->transcript_text,
+                         session_->command_mode ? CommandingPreeditText() : RecordingPreeditText(),
+                         session_->command_mode);
   }
 }
 
@@ -782,8 +779,7 @@ void VinputEngine::handleInjectedRecognitionPartial(fcitx::InputContext* ic,
     clearVoicePresentation(status_ic_);
   }
   status_ic_ = ic;
-  updateVoicePresentation(ic,
-                          ComposeLivePreedit(transcript_text, "", max_streaming_display_width_));
+  updateLiveTranscript(ic, transcript_text, "", false);
 }
 
 void VinputEngine::handleRecognitionPartial(const std::string& transcript_text) {
@@ -811,10 +807,9 @@ void VinputEngine::handleRecognitionPartial(const std::string& transcript_text) 
     return;
   }
 
-  updateVoicePresentation(ic, ComposeLivePreedit(transcript_text,
-                                                 session.command_mode ? CommandingPreeditText()
-                                                                      : RecordingPreeditText(),
-                                                 max_streaming_display_width_));
+  updateLiveTranscript(ic, transcript_text,
+                       session.command_mode ? CommandingPreeditText() : RecordingPreeditText(),
+                       session.command_mode);
 }
 
 void VinputEngine::onStatusChanged(fcitx::dbus::Message& msg) {
@@ -861,14 +856,52 @@ void VinputEngine::dismissMenusForVoiceActivity() {
   hideResultMenu();
 }
 
+void VinputEngine::updateLiveTranscript(fcitx::InputContext* ic, const std::string& transcript,
+                                        const std::string& fallback, bool command_mode) {
+  updateVoicePresentation(ic,
+                          ComposeLivePreedit(transcript, fallback, max_streaming_display_width_),
+                          {}, !command_mode && !transcript.empty());
+}
+
+bool VinputEngine::updateInlinePreview(fcitx::InputContext* ic, const std::string& text) {
+  auto& panel = ic->inputPanel();
+  // Another input method may have taken over composition since the last partial.
+  const bool ours = inline_context_.get() == ic && panel.clientPreedit().toString() == inline_text_;
+  const auto flags = ic->capabilityFlags();
+  if (text.empty() || !ic->isPreeditEnabled() || !flags.test(fcitx::CapabilityFlag::Preedit) ||
+      flags.testAny(fcitx::CapabilityFlag::PasswordOrSensitive) ||
+      (!ours && !panel.clientPreedit().empty())) {
+    if (ours) {
+      panel.setClientPreedit({});
+    }
+    if (inline_context_.get() == ic) {
+      inline_context_.unwatch();
+      inline_text_.clear();
+    }
+    return false;
+  }
+
+  // Losing focus must not commit a provisional hypothesis.
+  fcitx::Text preview;
+  preview.append(text, {fcitx::TextFormatFlag::Underline, fcitx::TextFormatFlag::DontCommit});
+  preview.setCursor(static_cast<int>(text.size()));
+  panel.setClientPreedit(preview);
+  inline_context_ = ic->watch();
+  inline_text_ = text;
+  return true;
+}
+
 void VinputEngine::updateVoicePresentation(fcitx::InputContext* ic, const std::string& preedit_text,
-                                           const std::string& aux_down_text) {
+                                           const std::string& aux_down_text, bool dictation) {
   if (ic == nullptr) {
     return;
   }
   dismissMenusForVoiceActivity();
+  const bool prefer_inline = dictation && config_.inlinePreview.value();
   fcitx::Text preedit;
-  preedit.append(preedit_text);
+  if (!updateInlinePreview(ic, prefer_inline ? preedit_text : std::string{})) {
+    preedit.append(preedit_text);
+  }
   fcitx::Text aux_down;
   aux_down.append(aux_down_text);
   ic->inputPanel().setPreedit(preedit);

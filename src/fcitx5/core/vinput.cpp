@@ -232,6 +232,9 @@ void VinputEngine::onInputContextFocusIn(fcitx::InputContext* ic) {
 }
 
 void VinputEngine::onInputContextFocusOut(fcitx::InputContext* ic) {
+  if (inline_context_.get() == ic) {
+    clearVoicePresentation(ic);
+  }
   if (current_focused_ic_ == ic) {
     current_focused_ic_ = nullptr;
   }
