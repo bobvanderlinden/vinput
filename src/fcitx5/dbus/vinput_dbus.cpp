@@ -168,6 +168,11 @@ void DeleteSelectedSurroundingText(fcitx::InputContext* ic) {
   ic->deleteSurroundingText(from - cursor, len);
 }
 
+bool HasPreviewFormat(const fcitx::Text& text) {
+  return text.size() == 1 && text.formatAt(0).test(fcitx::TextFormatFlag::Underline) &&
+         text.formatAt(0).test(fcitx::TextFormatFlag::DontCommit);
+}
+
 } // namespace
 
 void VinputEngine::setupDBusWatcher() {
@@ -429,6 +434,7 @@ void VinputEngine::enterBusyState(fcitx::InputContext* ic, bool command_mode,
     session_.emplace(Session{});
     session_->press_time = std::chrono::steady_clock::now();
   }
+  yieldInlinePreview(session_->ic);
   session_->phase = phase;
   session_->ic = ic;
   session_->trigger = fcitx::Key();
@@ -458,6 +464,7 @@ void VinputEngine::finishFrontendSession(fcitx::InputContext* fallback_ic) {
   } else if (fallback_ic != nullptr) {
     ic = fallback_ic;
   }
+  yieldInlinePreview(ic);
   session_.reset();
   polled_idle_since_.reset();
   command_selected_text_.clear();
@@ -863,22 +870,44 @@ void VinputEngine::updateLiveTranscript(fcitx::InputContext* ic, const std::stri
       ic, ComposeLivePreedit(transcript, fallback, max_streaming_display_width_), {}, target);
 }
 
+bool VinputEngine::canPreviewInline(fcitx::InputContext* context) const {
+  const auto flags = context->capabilityFlags();
+  return config_.inlinePreview.value() && current_focused_ic_ == context &&
+         context->isPreeditEnabled() && flags.test(fcitx::CapabilityFlag::Preedit) &&
+         !flags.testAny(fcitx::CapabilityFlag::PasswordOrSensitive) &&
+         !flags.test(fcitx::CapabilityFlag::Disable);
+}
+
+void VinputEngine::yieldInlinePreview(fcitx::InputContext* context) {
+  if (!session_ || session_->ic != context) {
+    return;
+  }
+  auto* bound = session_->preview_context.get();
+  session_->preview = InlinePreviewState::PanelOnly;
+  session_->preview_context.unwatch();
+  // The input method may already have replaced our provisional text.
+  if (bound && HasPreviewFormat(bound->inputPanel().clientPreedit())) {
+    bound->inputPanel().setClientPreedit({});
+    bound->updatePreedit();
+  }
+}
+
 bool VinputEngine::updateInlinePreview(fcitx::InputContext* ic, const std::string& text) {
-  auto& panel = ic->inputPanel();
-  // Another input method may have taken over composition since the last partial.
-  const bool ours = inline_context_.get() == ic && panel.clientPreedit().toString() == inline_text_;
-  const auto flags = ic->capabilityFlags();
-  if (text.empty() || !ic->isPreeditEnabled() || !flags.test(fcitx::CapabilityFlag::Preedit) ||
-      flags.testAny(fcitx::CapabilityFlag::PasswordOrSensitive) ||
-      (!ours && !panel.clientPreedit().empty())) {
-    if (ours) {
-      panel.setClientPreedit({});
-    }
-    if (inline_context_.get() == ic) {
-      inline_context_.unwatch();
-      inline_text_.clear();
-    }
+  if (!session_ || session_->preview == InlinePreviewState::PanelOnly) {
     return false;
+  }
+  auto& panel = ic->inputPanel();
+  const bool ready = session_->preview == InlinePreviewState::Ready;
+  const bool available =
+      ready ? panel.clientPreedit().empty()
+            : session_->preview_context.get() == ic && HasPreviewFormat(panel.clientPreedit());
+  if (!available || !canPreviewInline(ic) || session_->ic != ic) {
+    yieldInlinePreview(session_->ic);
+    return false;
+  }
+  if (ready) {
+    session_->preview_context = ic->watch();
+    session_->preview = InlinePreviewState::Active;
   }
 
   // Losing focus must not commit a provisional hypothesis.
@@ -886,8 +915,6 @@ bool VinputEngine::updateInlinePreview(fcitx::InputContext* ic, const std::strin
   preview.append(text, {fcitx::TextFormatFlag::Underline, fcitx::TextFormatFlag::DontCommit});
   preview.setCursor(static_cast<int>(text.size()));
   panel.setClientPreedit(preview);
-  inline_context_ = ic->watch();
-  inline_text_ = text;
   return true;
 }
 
@@ -897,10 +924,12 @@ void VinputEngine::updateVoicePresentation(fcitx::InputContext* ic, const std::s
     return;
   }
   dismissMenusForVoiceActivity();
-  const bool prefer_inline =
-      target == PreeditTarget::InlineIfSupported && config_.inlinePreview.value();
+  if (target == PreeditTarget::Panel && session_ &&
+      session_->preview == InlinePreviewState::Active) {
+    yieldInlinePreview(ic);
+  }
   fcitx::Text preedit;
-  if (!updateInlinePreview(ic, prefer_inline ? preedit_text : std::string{})) {
+  if (target == PreeditTarget::Panel || !updateInlinePreview(ic, preedit_text)) {
     preedit.append(preedit_text);
   }
   fcitx::Text aux_down;

@@ -232,9 +232,7 @@ void VinputEngine::onInputContextFocusIn(fcitx::InputContext* ic) {
 }
 
 void VinputEngine::onInputContextFocusOut(fcitx::InputContext* ic) {
-  if (inline_context_.get() == ic) {
-    clearVoicePresentation(ic);
-  }
+  yieldInlinePreview(ic);
   if (current_focused_ic_ == ic) {
     current_focused_ic_ = nullptr;
   }
@@ -260,6 +258,20 @@ void VinputEngine::onInputContextFocusOut(fcitx::InputContext* ic) {
 }
 
 void VinputEngine::registerEventHandlers() {
+  for (auto type :
+       {fcitx::EventType::InputContextReset, fcitx::EventType::InputContextInputMethodDeactivated,
+        fcitx::EventType::InputContextSwitchInputMethod,
+        fcitx::EventType::InputContextCapabilityChanged}) {
+    eventHandlers_.emplace_back(instance_->watchEvent(
+        type, fcitx::EventWatcherPhase::PreInputMethod, [this, type](fcitx::Event& event) {
+          auto* context = dynamic_cast<fcitx::InputContextEvent&>(event).inputContext();
+          if (type != fcitx::EventType::InputContextCapabilityChanged ||
+              !canPreviewInline(context)) {
+            yieldInlinePreview(context);
+          }
+        }));
+  }
+
   eventHandlers_.emplace_back(instance_->watchEvent(
       fcitx::EventType::InputContextKeyEvent, fcitx::EventWatcherPhase::PreInputMethod,
       [this](fcitx::Event& event) { handleKeyEvent(event); }));

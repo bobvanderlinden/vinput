@@ -182,6 +182,8 @@ private:
   void updateVoicePresentation(fcitx::InputContext* ic, const std::string& preedit_text,
                                const std::string& aux_down_text = {},
                                PreeditTarget target = PreeditTarget::Panel);
+  void yieldInlinePreview(fcitx::InputContext* context);
+  bool canPreviewInline(fcitx::InputContext* context) const;
   bool updateInlinePreview(fcitx::InputContext* ic, const std::string& text);
   void clearVoicePresentation(fcitx::InputContext* ic);
   void appendContextEntry(const std::string& text, const char* source, fcitx::InputContext* ic);
@@ -205,6 +207,8 @@ private:
   std::unique_ptr<fcitx::dbus::Slot> pending_stop_call_slot_;
   std::unique_ptr<fcitx::dbus::Slot> pending_status_call_slot_;
   vinput::addon::StatusPollGate status_poll_gate_;
+  enum class InlinePreviewState { Ready, Active, PanelOnly };
+
   struct Session {
     Session() = default;
 
@@ -218,11 +222,11 @@ private:
     bool raw_prev = true;
     std::string transcript_text;
     bool stop_on_release = false;
+    InlinePreviewState preview = InlinePreviewState::Ready;
+    fcitx::TrackableObjectReference<fcitx::InputContext> preview_context;
   };
   std::optional<Session> session_;
   fcitx::InputContext* status_ic_ = nullptr;
-  fcitx::TrackableObjectReference<fcitx::InputContext> inline_context_;
-  std::string inline_text_;
   fcitx::InputContext* current_focused_ic_ = nullptr;
   fcitx::InputContext* last_active_ic_ = nullptr;
   fcitx::InputContext* palette_menu_ic_ = nullptr;
