@@ -174,10 +174,14 @@ private:
   fcitx::InputContext*
   resolveFrontendInputContext(fcitx::InputContext* fallback_ic = nullptr) const;
   void dismissMenusForVoiceActivity();
+  enum class PreeditTarget { Panel, InlineIfSupported };
+
   void updateLiveTranscript(fcitx::InputContext* ic, const std::string& transcript,
-                            const std::string& fallback, bool command_mode);
+                            const std::string& fallback,
+                            PreeditTarget target = PreeditTarget::Panel);
   void updateVoicePresentation(fcitx::InputContext* ic, const std::string& preedit_text,
-                               const std::string& aux_down_text = {}, bool dictation = false);
+                               const std::string& aux_down_text = {},
+                               PreeditTarget target = PreeditTarget::Panel);
   bool updateInlinePreview(fcitx::InputContext* ic, const std::string& text);
   void clearVoicePresentation(fcitx::InputContext* ic);
   void appendContextEntry(const std::string& text, const char* source, fcitx::InputContext* ic);
