@@ -93,6 +93,9 @@ public:
                                   bool command_mode = false) {
     enterRecordingState(ic, trigger, command_mode);
   }
+  void enterInferenceWithRawPreviewForTest(fcitx::InputContext* context) {
+    enterBusyState(context, false, "Inferring", false, true);
+  }
   void finishFrontendSessionForTest(fcitx::InputContext* ic = nullptr) {
     finishFrontendSession(ic);
   }
