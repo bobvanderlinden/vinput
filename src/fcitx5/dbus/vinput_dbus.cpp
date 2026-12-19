@@ -358,6 +358,19 @@ void VinputEngine::stopStatusSyncIfIdle() {
   pending_status_call_slot_.reset();
 }
 
+void VinputEngine::ensureFrontendSession(fcitx::InputContext* context) {
+  if (session_) {
+    return;
+  }
+  session_.emplace(Session{});
+  session_->press_time = std::chrono::steady_clock::now();
+  // Check before our own starting or recording status replaces the panel preedit.
+  const auto& panel = context->inputPanel();
+  if (!panel.preedit().empty() || !panel.clientPreedit().empty()) {
+    session_->preview = InlinePreviewState::PanelOnly;
+  }
+}
+
 void VinputEngine::enterPendingStartState(fcitx::InputContext* ic, const fcitx::Key& trigger,
                                           bool command_mode) {
   if (ic == nullptr) {
@@ -369,10 +382,7 @@ void VinputEngine::enterPendingStartState(fcitx::InputContext* ic, const fcitx::
     clearVoicePresentation(status_ic_);
   }
   const bool raw_prev = vinput::scene::Resolve(scene_config_, active_scene_id_).raw_prev;
-  if (!session_.has_value()) {
-    session_.emplace(Session{});
-    session_->press_time = std::chrono::steady_clock::now();
-  }
+  ensureFrontendSession(ic);
   session_->phase = Session::Phase::PendingStart;
   session_->ic = ic;
   session_->trigger = trigger;
@@ -398,18 +408,14 @@ void VinputEngine::enterRecordingState(fcitx::InputContext* ic, const fcitx::Key
       session_->phase == Session::Phase::PendingStart && session_->trigger_released;
   const bool raw_prev = session_ ? session_->raw_prev
                                  : vinput::scene::Resolve(scene_config_, active_scene_id_).raw_prev;
-  if (!session_.has_value()) {
-    session_.emplace(Session{});
-    session_->press_time = std::chrono::steady_clock::now();
-  }
+  ensureFrontendSession(ic);
   session_->phase = Session::Phase::Recording;
   session_->ic = ic;
   session_->trigger = trigger;
   session_->command_mode = command_mode;
   session_->raw_prev = raw_prev;
   status_ic_ = ic;
-  updateLiveTranscript(ic, session_->transcript_text,
-                       command_mode ? CommandingPreeditText() : RecordingPreeditText());
+  restoreRecordingPreedit();
   ensureStatusSync();
   if (stop_after_start) {
     scheduleStopRecording();
@@ -430,10 +436,7 @@ void VinputEngine::enterBusyState(fcitx::InputContext* ic, bool command_mode,
       session_ ? session_->raw_prev
                : vinput::scene::Resolve(scene_config_, active_scene_id_).raw_prev);
   const auto phase = postprocessing ? Session::Phase::Postprocessing : Session::Phase::Inferring;
-  if (!session_.has_value()) {
-    session_.emplace(Session{});
-    session_->press_time = std::chrono::steady_clock::now();
-  }
+  ensureFrontendSession(ic);
   yieldInlinePreview(session_->ic);
   if (!session_) {
     return;
@@ -706,8 +709,13 @@ void VinputEngine::commitResultText(fcitx::InputContext* ic, const vinput::resul
 
 void VinputEngine::restoreRecordingPreedit() {
   if (session_.has_value()) {
+    // A status refresh can maintain an inline preview, but only a partial can start one.
+    const bool keep_inline = session_->preview == InlinePreviewState::Active &&
+                             session_->phase == Session::Phase::Recording &&
+                             !session_->command_mode && !session_->transcript_text.empty();
     updateLiveTranscript(session_->ic, session_->transcript_text,
-                         session_->command_mode ? CommandingPreeditText() : RecordingPreeditText());
+                         session_->command_mode ? CommandingPreeditText() : RecordingPreeditText(),
+                         keep_inline ? PreeditTarget::InlineIfSupported : PreeditTarget::Panel);
   }
 }
 

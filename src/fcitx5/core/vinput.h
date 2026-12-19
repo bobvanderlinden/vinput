@@ -165,6 +165,7 @@ private:
   bool shouldDelayPolledIdleStatus(const std::string& status);
   void handleDaemonStatusReply(fcitx::dbus::Message& reply);
   void ensureStatusSync();
+  void ensureFrontendSession(fcitx::InputContext* context);
   void stopStatusSyncIfIdle();
   void enterPendingStartState(fcitx::InputContext* ic, const fcitx::Key& trigger,
                               bool command_mode);

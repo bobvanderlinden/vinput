@@ -60,12 +60,13 @@ public:
   [[nodiscard]] const char* frontend() const override { return "test"; }
 
   std::string last_committed;
+  std::string last_preedit;
 
 protected:
   void commitStringImpl(const std::string& str) override { last_committed = str; }
   void deleteSurroundingTextImpl(int, unsigned int) override {}
   void forwardKeyImpl(const fcitx::ForwardKeyEvent&) override {}
-  void updatePreeditImpl() override {}
+  void updatePreeditImpl() override { last_preedit = inputPanel().clientPreedit().toString(); }
 };
 
 struct ScopedConfigDir {
@@ -549,6 +550,7 @@ void TestInlineTyping(fcitx::Instance& instance, VinputEngine& engine) {
   engine.handleRecognitionPartial("hello world");
   expect(panel.clientPreedit().toStringForCommit() == "hello", "Keep identical foreign text");
   panel.setClientPreedit({});
+  engine.enterRecordingStateForTest(&field);
   engine.handleRecognitionPartial("later");
   expect(panel.clientPreedit().empty() && panel.preedit().toString() == "later",
          "Stay in the panel after the input method finishes");
@@ -604,6 +606,9 @@ void TestInlineDictation(fcitx::Instance& instance, VinputEngine& engine) {
   auto& panel = field.inputPanel();
   expect(panel.clientPreedit().empty(), "Recording status must not appear in the field");
   engine.handleRecognitionPartial("Goedemorgen");
+  engine.enterRecordingStateForTest(&field);
+  expect(panel.clientPreedit().toString() == "Goedemorgen" && panel.preedit().empty(),
+         "A repeated recording status must preserve the inline preview");
   engine.handleRecognitionPartial("Goedemorgen café");
   expect(panel.clientPreedit().toString() == "Goedemorgen café", "Partial replaces inline text");
   expect(panel.clientPreedit().toStringForCommit().empty(), "Focus loss must not commit a partial");
@@ -611,6 +616,29 @@ void TestInlineDictation(fcitx::Instance& instance, VinputEngine& engine) {
   engine.finishFrontendSessionForTest(&field);
   expect(panel.clientPreedit().empty(), "Ending dictation must clear the preview");
   expect(field.last_committed.empty(), "Previews must not insert text");
+  engine.onInputContextFocusOut(&field);
+}
+
+void TestInlineCapabilityLoss(fcitx::Instance& instance, VinputEngine& engine) {
+  TestInputContext field(instance);
+  StartInlineRecording(field, engine);
+  engine.handleRecognitionPartial("hello");
+  expect(field.last_preedit == "hello", "The client received the preview");
+  field.setEnablePreedit(false);
+  expect(field.last_preedit.empty(), "Clear the client before disabling preedit");
+  engine.finishFrontendSessionForTest(&field);
+  engine.onInputContextFocusOut(&field);
+}
+
+void TestExistingPanelComposition(fcitx::Instance& instance, VinputEngine& engine) {
+  TestInputContext field(instance);
+  auto& panel = field.inputPanel();
+  panel.setPreedit(fcitx::Text("composition"));
+  StartInlineRecording(field, engine);
+  engine.handleRecognitionPartial("hello");
+  expect(panel.clientPreedit().empty() && panel.preedit().toString() == "hello",
+         "An existing panel composition prevents inline preview");
+  engine.finishFrontendSessionForTest(&field);
   engine.onInputContextFocusOut(&field);
 }
 
@@ -862,6 +890,8 @@ void runAllTests() {
   TestInlineFocusLoss(instance, engine);
   TestInlineInference(instance, engine);
   TestInlineRestrictedFields(instance, engine);
+  TestInlineCapabilityLoss(instance, engine);
+  TestExistingPanelComposition(instance, engine);
   TestInlineFallback(instance, engine);
 
   std::cout << "\n✅ ALL TRIGGER TESTS PASSED CLEANLY!\n";
