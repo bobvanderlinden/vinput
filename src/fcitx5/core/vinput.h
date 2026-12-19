@@ -177,7 +177,7 @@ private:
   fcitx::InputContext*
   resolveFrontendInputContext(fcitx::InputContext* fallback_ic = nullptr) const;
   void dismissMenusForVoiceActivity();
-  enum class PreeditTarget { Panel, InlineIfSupported };
+  enum class PreeditTarget : std::uint8_t { Panel, InlineIfSupported };
 
   void updateLiveTranscript(fcitx::InputContext* ic, const std::string& transcript,
                             const std::string& fallback,
@@ -210,7 +210,7 @@ private:
   std::unique_ptr<fcitx::dbus::Slot> pending_stop_call_slot_;
   std::unique_ptr<fcitx::dbus::Slot> pending_status_call_slot_;
   vinput::addon::StatusPollGate status_poll_gate_;
-  enum class InlinePreviewState { Ready, Active, PanelOnly };
+  enum class InlinePreviewState : std::uint8_t { Ready, Active, PanelOnly };
 
   struct Session {
     Session() = default;

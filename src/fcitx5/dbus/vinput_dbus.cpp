@@ -435,6 +435,9 @@ void VinputEngine::enterBusyState(fcitx::InputContext* ic, bool command_mode,
     session_->press_time = std::chrono::steady_clock::now();
   }
   yieldInlinePreview(session_->ic);
+  if (!session_) {
+    return;
+  }
   session_->phase = phase;
   session_->ic = ic;
   session_->trigger = fcitx::Key();
@@ -886,7 +889,7 @@ void VinputEngine::yieldInlinePreview(fcitx::InputContext* context) {
   session_->preview = InlinePreviewState::PanelOnly;
   session_->preview_context.unwatch();
   // The input method may already have replaced our provisional text.
-  if (bound && HasPreviewFormat(bound->inputPanel().clientPreedit())) {
+  if (bound != nullptr && HasPreviewFormat(bound->inputPanel().clientPreedit())) {
     bound->inputPanel().setClientPreedit({});
     bound->updatePreedit();
   }
